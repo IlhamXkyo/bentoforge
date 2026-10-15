@@ -1,0 +1,34 @@
+{
+  "name": "bentoforge",
+  "version": "1.0.0",
+  "description": "Deterministic zero-slop Bento grid solver, 2-line headline clamp calculator, and Awwwards-grade GSAP layout scaffold generator.",
+  "type": "module",
+  "main": "./src/index.js",
+  "bin": {
+    "bentoforge": "./bin/bentoforge.js"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "node bin/bentoforge.js serve",
+    "lint": "node bin/bentoforge.js lint ."
+  },
+  "keywords": [
+    "bento-grid",
+    "css-grid",
+    "awwwards",
+    "gsap",
+    "tailwind",
+    "layout-generator",
+    "anti-slop",
+    "design-engineering"
+  ],
+  "author": "IlhamXkyo",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/IlhamXkyo/bentoforge.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
