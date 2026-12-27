@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>bentoforge — Deterministic Zero-Slop Bento Grid Solver & Awwwards Layout Synthesizer</title>
+  <title>bentoforge: Deterministic Bento Grid Solver & Clamp Calculator</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -427,17 +427,48 @@
       };
     }
 
-    function renderBentoCanvas() {
-      const solution = solveMatrix(cards, currentCols);
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    async function renderBentoCanvas() {
+      let solution = solveMatrix(cards, currentCols);
+      if (window.location.protocol.startsWith('http')) {
+        try {
+          const resp = await fetch('/api/solve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ cols: currentCols, items: cards, dense: true })
+          });
+          if (resp.ok) {
+            const apiSol = await resp.json();
+            solution = {
+              cols: apiSol.cols,
+              rows: apiSol.rows,
+              voids: apiSol.voidCount,
+              density: apiSol.densityScore,
+              placements: apiSol.placements
+            };
+          }
+        } catch {
+          // Keep local solver fallback when served without API
+        }
+      }
       const canvas = document.getElementById('bentoCanvas');
       canvas.className = `grid grid-cols-1 md:grid-cols-2 lg:grid-cols-${currentCols} gap-6 grid-flow-dense p-6 bg-surface/40 rounded-2xl border border-borderSubtle/60`;
 
-      document.getElementById('metricDensity').innerText = `${solution.density}%`;
-      document.getElementById('metricVoids').innerText = solution.voids;
-      document.getElementById('metricMatrix').innerHTML = `${currentCols} &times; ${solution.rows}`;
+      document.getElementById('metricDensity').textContent = `${solution.density}%`;
+      document.getElementById('metricVoids').textContent = String(solution.voids);
+      document.getElementById('metricMatrix').textContent = `${currentCols} x ${solution.rows}`;
 
-      canvas.innerHTML = '';
-      solution.placements.forEach((p, idx) => {
+      canvas.replaceChildren();
+      const voidLabel = solution.voids === 0 ? '0 Voids' : `${solution.voids} Void(s) total`;
+      solution.placements.forEach((p) => {
         const div = document.createElement('div');
         const colClass = p.colSpan === currentCols 
           ? `col-span-1 md:col-span-2 lg:col-span-${currentCols}` 
@@ -449,22 +480,24 @@
         div.innerHTML = `
           <div>
             <div class="flex items-center justify-between mb-4">
-              <span class="text-xs font-mono text-zinc-500">${p.id}</span>
+              <span class="text-xs font-mono text-zinc-500">${escapeHtml(p.id)}</span>
               <div class="flex items-center gap-1.5">
-                <button onclick="cycleSpan('${p.id}')" class="text-[10px] font-mono px-2 py-0.5 rounded bg-obsidian text-zinc-300 hover:text-white border border-borderSubtle">
+                <button data-cycle-id="${escapeHtml(p.id)}" class="text-[10px] font-mono px-2 py-0.5 rounded bg-obsidian text-zinc-300 hover:text-white border border-borderSubtle">
                   ${p.colSpan}&times;${p.rowSpan}
                 </button>
-                <button onclick="removeCard('${p.id}')" class="text-zinc-500 hover:text-red-400 text-xs px-1">&times;</button>
+                <button data-remove-id="${escapeHtml(p.id)}" class="text-zinc-500 hover:text-red-400 text-xs px-1">&times;</button>
               </div>
             </div>
-            <h4 class="text-lg font-bold text-white mb-1">${p.title}</h4>
-            <p class="text-xs text-zinc-400 leading-relaxed">${p.description}</p>
+            <h4 class="text-lg font-bold text-white mb-1">${escapeHtml(p.title)}</h4>
+            <p class="text-xs text-zinc-400 leading-relaxed">${escapeHtml(p.description)}</p>
           </div>
           <div class="mt-6 pt-3 border-t border-borderSubtle/60 flex items-center justify-between text-[11px] text-zinc-500">
             <span>Interlocked</span>
-            <span class="text-accent">0 Voids</span>
+            <span class="${solution.voids === 0 ? 'text-accent' : 'text-amber-400'}">${escapeHtml(voidLabel)}</span>
           </div>
         `;
+        div.querySelector('[data-cycle-id]').addEventListener('click', () => cycleSpan(p.id));
+        div.querySelector('[data-remove-id]').addEventListener('click', () => removeCard(p.id));
         canvas.appendChild(div);
       });
 
@@ -581,13 +614,26 @@
 
         const card = document.createElement('div');
         card.className = 'bg-surface p-4 rounded-xl border border-borderSubtle';
-        card.innerHTML = `
-          <div class="flex items-center justify-between mb-2">
-            <span class="text-xs font-mono text-zinc-400">${vp.name} (${vp.width}px)</span>
-            <span class="text-xs font-mono font-bold ${statusColor}">${status} &bull; ${lines.length} Line(s)</span>
-          </div>
-          <p class="text-xs text-zinc-300 font-medium leading-tight">${lines.join('<br>')}</p>
-        `;
+        const topRow = document.createElement('div');
+        topRow.className = 'flex items-center justify-between mb-2';
+        const vpLabel = document.createElement('span');
+        vpLabel.className = 'text-xs font-mono text-zinc-400';
+        vpLabel.textContent = `${vp.name} (${vp.width}px)`;
+        const statusSpan = document.createElement('span');
+        statusSpan.className = `text-xs font-mono font-bold ${statusColor}`;
+        statusSpan.textContent = `${status} · ${lines.length} Line(s)`;
+        topRow.appendChild(vpLabel);
+        topRow.appendChild(statusSpan);
+
+        const preview = document.createElement('p');
+        preview.className = 'text-xs text-zinc-300 font-medium leading-tight';
+        lines.forEach((lineText, idx) => {
+          if (idx > 0) preview.appendChild(document.createElement('br'));
+          preview.appendChild(document.createTextNode(lineText));
+        });
+
+        card.appendChild(topRow);
+        card.appendChild(preview);
         containerEl.appendChild(card);
       });
     }
@@ -636,7 +682,15 @@
     }
 
     function loadSampleSlop() {
-      const sample = `<section class="max-w-md mx-auto">\n  <span class="rounded-full bg-indigo-500 uppercase">SECTION 01</span>\n  <h1 class="text-4xl text-transparent bg-clip-text bg-gradient-to-r from-indigo-500 to-purple-600">\n    The Future of Everything\n  </h1>\n  <div class="grid grid-cols-3 gap-4">\n    <div class="col-span-2">Feature</div>\n  </div>\n</section>`;
+      const sample = [
+        '<section class="max-w-md mx-auto">',
+        '  <span class="rounded-full bg-blue-500 uppercase">BADGE</span>',
+        '  <h1 class="text-4xl">The Future of Everything</h1>',
+        '  <div class="grid grid-cols-3 gap-4">',
+        '    <div class="col-span-2">Feature</div>',
+        '  </div>',
+        '</section>'
+      ].join('\n');
       document.getElementById('linterInput').value = sample;
       runLiveLint();
     }
@@ -644,9 +698,15 @@
     // Export formats
     function setExportFormat(fmt) {
       exportFormat = fmt;
-      ['react', 'html', 'gsap'].forEach((f) => {
-        const btn = document.getElementById(`btnExp${f.toUpperCase()}`);
-        if (f === fmt) {
+      const exportBtnIds = {
+        react: 'btnExpReact',
+        html: 'btnExpHTML',
+        gsap: 'btnExpGSAP'
+      };
+      Object.entries(exportBtnIds).forEach(([fmtKey, btnId]) => {
+        const btn = document.getElementById(btnId);
+        if (!btn) return;
+        if (fmtKey === fmt) {
           btn.className = 'px-4 py-2 rounded-xl text-xs font-semibold bg-accent text-obsidian transition-all';
         } else {
           btn.className = 'px-4 py-2 rounded-xl text-xs font-semibold bg-surfaceLight text-zinc-300 border border-borderSubtle transition-all';

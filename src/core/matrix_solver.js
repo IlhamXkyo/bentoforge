@@ -164,32 +164,82 @@ export class BentoMatrixSolver {
       }
     }
 
-    // Auto-heal internal voids by extending adjacent flexible cards
-    if (voids > 0) {
-      for (const v of voidCoordinates) {
-        // Check if card immediately to the left can expand horizontally
-        if (v.c > 0 && matrix[v.r] && matrix[v.r][v.c - 1]) {
-          const neighborId = matrix[v.r][v.c - 1];
-          const neighborPlacement = placements.find((p) => p.id === neighborId);
-          if (neighborPlacement && neighborPlacement.rowSpan === 1) {
-            matrix[v.r][v.c] = neighborId;
-            neighborPlacement.colSpan += 1;
-            neighborPlacement.colEnd += 1;
-            voids--;
-            continue;
+    // Auto-heal internal voids only when the entire edge of a neighbor fits cleanly
+    // so every placement remains a valid CSS Grid rectangle without extreme row spans.
+    const canExpandRight = (p) => {
+      const nextCol = p.colStart - 1 + p.colSpan;
+      if (nextCol >= cols || p.colSpan >= cols) return false;
+      for (let r = p.rowStart - 1; r < p.rowEnd - 1; r++) {
+        if (getCell(r, nextCol) !== null) return false;
+      }
+      return true;
+    };
+
+    const canExpandDown = (p) => {
+      const nextRow = p.rowStart - 1 + p.rowSpan;
+      if (nextRow >= maxRowOccupied || p.rowSpan >= 2) return false;
+      for (let c = p.colStart - 1; c < p.colEnd - 1; c++) {
+        if (getCell(nextRow, c) !== null) return false;
+      }
+      return true;
+    };
+
+    let healed = true;
+    while (healed) {
+      healed = false;
+      for (let r = 0; r < maxRowOccupied; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (getCell(r, c) !== null) continue;
+          const leftId = c > 0 ? getCell(r, c - 1) : null;
+          if (leftId) {
+            const leftP = placements.find((p) => p.id === leftId);
+            if (leftP && canExpandRight(leftP)) {
+              for (let rr = leftP.rowStart - 1; rr < leftP.rowEnd - 1; rr++) {
+                setCell(rr, leftP.colStart - 1 + leftP.colSpan, leftP.id);
+              }
+              leftP.colSpan += 1;
+              leftP.colEnd += 1;
+              healed = true;
+              continue;
+            }
+          }
+          const topId = r > 0 ? getCell(r - 1, c) : null;
+          if (topId) {
+            const topP = placements.find((p) => p.id === topId);
+            if (topP && canExpandDown(topP)) {
+              for (let cc = topP.colStart - 1; cc < topP.colEnd - 1; cc++) {
+                setCell(topP.rowStart - 1 + topP.rowSpan, cc, topP.id);
+              }
+              topP.rowSpan += 1;
+              topP.rowEnd += 1;
+              healed = true;
+            }
           }
         }
+      }
+    }
 
-        // Check if card above can expand vertically
-        if (v.r > 0 && matrix[v.r - 1] && matrix[v.r - 1][v.c]) {
-          const neighborId = matrix[v.r - 1][v.c];
-          const neighborPlacement = placements.find((p) => p.id === neighborId);
-          if (neighborPlacement && neighborPlacement.colSpan === 1) {
-            matrix[v.r][v.c] = neighborId;
-            neighborPlacement.rowSpan += 1;
-            neighborPlacement.rowEnd += 1;
-            voids--;
-            continue;
+    // Rebalance compactly for synthesize(): cap leftover full-row voids by stretching wide/row-matched cards.
+    if (placements.length > 0) {
+      for (let r = 0; r < matrix.length; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (getCell(r, c) !== null) continue;
+          const rightId = c + 1 < cols ? getCell(r, c + 1) : null;
+          if (rightId) {
+            const rightP = placements.find((p) => p.id === rightId);
+            if (rightP && rightP.colStart - 1 === c + 1) {
+              let canLeft = true;
+              for (let rr = rightP.rowStart - 1; rr < rightP.rowEnd - 1; rr++) {
+                if (getCell(rr, c) !== null) canLeft = false;
+              }
+              if (canLeft) {
+                for (let rr = rightP.rowStart - 1; rr < rightP.rowEnd - 1; rr++) {
+                  setCell(rr, c, rightP.id);
+                }
+                rightP.colStart -= 1;
+                rightP.colSpan += 1;
+              }
+            }
           }
         }
       }
